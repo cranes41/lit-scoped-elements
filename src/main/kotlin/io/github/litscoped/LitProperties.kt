@@ -11,9 +11,12 @@ import com.intellij.lang.javascript.psi.JSVariable
 import com.intellij.lang.javascript.psi.ecma6.ES6Decorator
 import com.intellij.lang.javascript.psi.ecma6.TypeScriptAsExpression
 import com.intellij.lang.javascript.psi.ecmal4.JSClass
+import com.intellij.lang.javascript.documentation.JSDocumentationUtils
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.util.Key
+import com.intellij.psi.PsiComment
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiWhiteSpace
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.PsiModificationTracker
@@ -24,6 +27,7 @@ import com.intellij.psi.util.PsiTreeUtil
  *
  * @param attribute the attribute it is set from (lowercased name by default), null with `attribute: false`
  * @param type the `type` option (`String`, `Boolean`…) or the TypeScript type, when known
+ * @param attributeExplicit true when [attribute] is given by an `attribute: '…'` option, so it doesn't follow the name
  */
 data class LitProperty(
     val name: String,
@@ -31,8 +35,23 @@ data class LitProperty(
     val type: String?,
     val owner: JSClass,
     val declaration: PsiElement,
+    val attributeExplicit: Boolean = false,
 ) {
     val isBoolean: Boolean get() = type == "Boolean" || type == "boolean"
+
+    /** True when [type] is known and is not a boolean (`boolean | undefined` still counts as one). */
+    val isKnownNonBoolean: Boolean get() = type != null && !BOOLEAN_TYPE.containsMatchIn(type)
+
+    /** True when [binding] sets this property: `.name`, or `attribute` / `?attribute` (case-insensitive, as in HTML). */
+    fun isSetBy(binding: TemplateAttribute): Boolean = when (binding.prefix) {
+        "." -> binding.name == name
+        "", "?" -> attribute != null && attribute.equals(binding.name, ignoreCase = true)
+        else -> false
+    }
+
+    private companion object {
+        val BOOLEAN_TYPE = Regex("""\b[Bb]oolean\b""")
+    }
 }
 
 /**
@@ -63,6 +82,84 @@ object LitProperties {
             queue.addAll(ScopedElements.superClassesOf(current))
         }
         CachedValueProvider.Result.create(result.values.toList(), PsiModificationTracker.MODIFICATION_COUNT)
+    }
+
+    /** The properties of [classes] that [binding] sets (see [LitProperty.isSetBy]). */
+    fun propertiesSetBy(classes: Collection<JSClass>, binding: TemplateAttribute): List<LitProperty> =
+        classes.flatMap(::propertiesOf).filter { it.isSetBy(binding) }.distinctBy { it.declaration }
+
+    /**
+     * The Lit property [element] declares, if any: the entry of `static properties`, the decorated field or
+     * accessor, or a field, accessor or method of the same class named like one of its properties (the
+     * `userName = ''` field going with a `static properties` entry).
+     */
+    fun propertyDeclaredBy(element: PsiElement): LitProperty? {
+        val cls = PsiTreeUtil.getParentOfType(element, JSClass::class.java) ?: return null
+        val properties = propertiesOf(cls).filter { it.owner == cls }
+        properties.firstOrNull { it.declaration == element }?.let { return it }
+        if (element !is com.intellij.lang.javascript.psi.JSField && element !is JSFunction) return null
+        if (PsiTreeUtil.getParentOfType(element, JSClass::class.java) != cls) return null
+        val name = (element as com.intellij.psi.PsiNamedElement).name ?: return null
+        return properties.firstOrNull { it.name == name }
+    }
+
+    /**
+     * The default value of [property], as written: the initializer of its field (`size = 'small'`), or the value
+     * assigned to `this.<name>` in the constructor.
+     */
+    fun defaultValue(property: LitProperty): String? {
+        val cls = property.owner
+        cls.findFieldByName(property.name)?.initializer?.let { return it.text }
+        val constructor = cls.constructor ?: return null
+        for (assignment in PsiTreeUtil.findChildrenOfType(constructor, com.intellij.lang.javascript.psi.JSAssignmentExpression::class.java)) {
+            // `this.size = …`: the target is a definition wrapping the reference.
+            val target = assignment.lOperand
+            val reference = (target as? com.intellij.lang.javascript.psi.JSDefinitionExpression)?.expression as? JSReferenceExpression
+                ?: target as? JSReferenceExpression
+                ?: continue
+            if (reference.referenceName == property.name && reference.qualifier is com.intellij.lang.javascript.psi.JSThisExpression) {
+                return assignment.rOperand?.text
+            }
+        }
+        return null
+    }
+
+    /**
+     * The description in the doc comment of [property]: on its declaration, or on the field of the same name.
+     * Block tags (`@type`, …) are left out.
+     */
+    fun description(property: LitProperty): String? {
+        val candidates = listOfNotNull(property.declaration, property.owner.findFieldByName(property.name))
+        for (candidate in candidates) {
+            val comment = docCommentOf(candidate) ?: continue
+            return docText(comment.text).takeIf { it.isNotBlank() }
+        }
+        return null
+    }
+
+    /**
+     * The `/** … */` comment of a declaration: right before it, before the statement holding it (a decorated
+     * field), or as their first child, where the parser sometimes puts it.
+     */
+    private fun docCommentOf(element: PsiElement): PsiComment? {
+        var current: PsiElement? = element
+        repeat(2) {
+            val node = current ?: return null
+            (node.firstChild as? PsiComment)?.takeIf { it.text.startsWith("/**") }?.let { return it }
+            var previous = node.prevSibling
+            while (previous is PsiWhiteSpace) previous = previous.prevSibling
+            (previous as? PsiComment)?.takeIf { it.text.startsWith("/**") }?.let { return it }
+            if (node is JSClass) return null
+            current = node.parent
+        }
+        return JSDocumentationUtils.findDocComment(element)?.takeIf { it.text.startsWith("/**") }
+    }
+
+    /** The description of a `/** … */` comment: leading `*` and block tags removed. */
+    fun docText(comment: String): String {
+        val lines = comment.removePrefix("/**").removeSuffix("*/").lines()
+            .map { it.trim().removePrefix("*").trim() }
+        return lines.takeWhile { !it.startsWith("@") }.joinToString(" ").trim().replace(Regex("""\s+"""), " ")
     }
 
     private fun ownProperties(cls: JSClass): List<LitProperty> = fromStaticProperties(cls) + fromDecorators(cls)
@@ -116,13 +213,14 @@ object LitProperties {
 
     private fun property(name: String, options: JSObjectLiteralExpression?, typeText: String?, owner: JSClass, declaration: PsiElement): LitProperty {
         val attributeValue = options?.findProperty("attribute")?.value
+        val explicit = attributeValue?.let(LitEvents::literalString)
         val attribute = when {
             attributeValue == null -> name.lowercase()
             isFalse(attributeValue) -> null
-            else -> LitEvents.literalString(attributeValue) ?: name.lowercase()
+            else -> explicit ?: name.lowercase()
         }
         val type = options?.findProperty("type")?.value?.text ?: typeText
-        return LitProperty(name, attribute, type, owner, declaration)
+        return LitProperty(name, attribute, type, owner, declaration, attributeExplicit = explicit != null)
     }
 
     private fun objectLiteral(expression: PsiElement?): JSObjectLiteralExpression? = when (expression) {

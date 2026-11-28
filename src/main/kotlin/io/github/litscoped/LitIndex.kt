@@ -31,6 +31,8 @@ import com.intellij.util.io.KeyDescriptor
  *                  (`new CustomEvent('x')`, `addEventListener('x')`, `super('x')`, `customElements.define('x', …)`),
  *                  an event declared in a JSDoc `@fires x` tag, or an entry of a TypeScript `…EventMap` interface
  * - `reg:<name>`   an object key named like a custom element (`{ 'x-el': XEl }`), maybe a scopedElements entry
+ * - `attr:<name>`  an attribute or property binding on a custom element in a Lit template (`.userName`, `label`,
+ *                  `?open`), lowercased, without its prefix
  * - `dyn`          an event-related call whose first argument is not a literal (`new Event(PANEL_CLOSE)`),
  *                  so the name can only be known by resolving it
  *
@@ -40,7 +42,7 @@ class LitIndex : ScalarIndexExtension<String>() {
 
     override fun getName(): ID<String, Void> = NAME
 
-    override fun getVersion(): Int = 5
+    override fun getVersion(): Int = 6
 
     override fun dependsOnFileContent(): Boolean = true
 
@@ -63,6 +65,7 @@ class LitIndex : ScalarIndexExtension<String>() {
         fun binding(event: String) = "bind:$event"
         fun string(value: String) = "str:$value"
         fun registration(tagName: String) = "reg:$tagName"
+        fun attribute(name: String) = "attr:${name.lowercase()}"
 
         // Long enough for any real event name (generated or namespaced ones included); a shorter limit would
         // leave long names unindexed and report them as never fired.
@@ -77,6 +80,9 @@ class LitIndex : ScalarIndexExtension<String>() {
                         is JSStringTemplateExpression -> if (ScopedElements.isLitHtmlTemplate(element)) {
                             ScopedElements.computeCustomElementTags(element).filter { !it.closing }.forEach { keys += tag(it.name) }
                             LitEvents.computeEventBindings(element).forEach { keys += binding(it.eventName) }
+                            TemplateAttributes.compute(element)
+                                .filter { !it.isEvent && ScopedElements.isCustomElementName(it.tagName) }
+                                .forEach { keys += attribute(it.name) }
                         }
                         is JSCallExpression -> indexCall(element, keys)
                         is JSProperty -> element.name?.takeIf(ScopedElements::isCustomElementName)?.let { keys += registration(it) }

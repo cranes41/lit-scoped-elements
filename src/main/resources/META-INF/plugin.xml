@@ -11,13 +11,21 @@
       <li><b>Navigation</b>: from a tag in an <code>html`...`</code> template to the class registered in
           <code>scopedElements</code> (or globally), from a <code>scopedElements</code> key to the templates using it,
           and between <code>@my-event</code> bindings, <code>addEventListener</code>, and the code firing the event.
-          Gutter icons for the same links.</li>
-      <li><b>Find Usages and Rename</b> of <code>scopedElements</code> keys, updating the tags in templates.</li>
-      <li><b>Completion</b> of scoped tag names, of the events an element fires, and of its reactive properties
-          (<code>.prop</code>, <code>attribute</code>, and <code>?attribute</code>).</li>
-      <li><b>Quick documentation</b> on a tag: the class it resolves to and where it is registered.</li>
+          Gutter icons for the same links. From a property binding to the property's declaration.</li>
+      <li><b>Find Usages and Rename</b> of <code>scopedElements</code> keys, updating the tags in templates, and of
+          reactive properties, updating their bindings.</li>
+      <li><b>Completion</b> of scoped tag names, of the events an element fires, of its reactive properties
+          (<code>.prop</code>, <code>attribute</code>, and <code>?attribute</code>), of <code>slot="…"</code> names,
+          of <code>::part(…)</code> names in styles, and of <code>event.detail</code> keys in event handlers.</li>
+      <li><b>Quick documentation</b> on a tag (the class it resolves to and where it is registered), on a property
+          binding (type, attribute, default value, description) and on an event (who fires it, its type and detail,
+          whether it bubbles).</li>
       <li><b>Inspections</b>: elements missing from <code>scopedElements</code> (the quick fix adds the entry and the
-          import), unused entries, events listened to but never fired, and events fired but never listened to.</li>
+          import), unused entries, <code>scopedElements</code> declarations that have no effect, bindings that don't
+          set the property, unknown slot names, events listened to but never fired, events listened to where they
+          can't arrive (no <code>bubbles</code>), and events fired but never listened to.</li>
+      <li><b>Lit Components tool window</b>: the components of the project, the elements they use and their
+          events.</li>
     </ul>
     Understands field and getter declarations, spreads, inheritance (mixins included), templates rendered by
     functions outside the class, <code>customElements.define</code> and <code>@customElement</code>, event helper
@@ -40,20 +48,35 @@
         <fileBasedIndex implementation="io.github.litscoped.LitIndex"/>
         <additionalLibraryRootsProvider implementation="io.github.litscoped.EventSourcesLibraryProvider"/>
         <referencesSearch implementation="io.github.litscoped.ScopedTagReferenceSearcher"/>
+        <referencesSearch implementation="io.github.litscoped.PropertyBindingReferenceSearcher"/>
         <completion.contributor language="any" order="first"
                                 implementationClass="io.github.litscoped.ScopedTagCompletionContributor"/>
         <completion.contributor language="any" order="first"
                                 implementationClass="io.github.litscoped.ScopedEventCompletionContributor"/>
         <completion.contributor language="any" order="first"
                                 implementationClass="io.github.litscoped.PropertyCompletionContributor"/>
+        <completion.contributor language="any" order="first"
+                                implementationClass="io.github.litscoped.SlotCompletionContributor"/>
+        <completion.contributor language="any" order="first"
+                                implementationClass="io.github.litscoped.PartCompletionContributor"/>
+        <completion.contributor language="JavaScript" order="first"
+                                implementationClass="io.github.litscoped.EventDetailCompletionContributor"/>
         <codeInsight.lineMarkerProvider language="JavaScript"
                                         implementationClass="io.github.litscoped.JsLitLineMarkerProvider"/>
         <codeInsight.lineMarkerProvider language="HTML"
                                         implementationClass="io.github.litscoped.TemplateEventLineMarkerProvider"/>
         <platform.backend.documentation.targetProvider order="first"
                                                        implementation="io.github.litscoped.ScopedTagDocumentationTargetProvider"/>
+        <platform.backend.documentation.targetProvider order="first"
+                                                       implementation="io.github.litscoped.PropertyDocumentationTargetProvider"/>
+        <platform.backend.documentation.targetProvider order="first"
+                                                       implementation="io.github.litscoped.EventDocumentationTargetProvider"/>
+        <toolWindow id="Lit Components" anchor="right" secondary="true" icon="AllIcons.Nodes.Tag"
+                    factoryClass="io.github.litscoped.ComponentsToolWindowFactory"/>
         <renamePsiElementProcessor order="first"
                                    implementation="io.github.litscoped.ScopedElementKeyRenameProcessor"/>
+        <renamePsiElementProcessor order="first"
+                                   implementation="io.github.litscoped.LitPropertyRenameProcessor"/>
         <renameInputValidator implementation="io.github.litscoped.ScopedElementKeyRenameValidator"/>
         <projectConfigurable parentId="language"
                              instance="io.github.litscoped.LitSettingsConfigurable"
@@ -66,6 +89,8 @@
                                 implementation="io.github.litscoped.LitEventGotoDeclarationHandler"/>
         <gotoDeclarationHandler order="first"
                                 implementation="io.github.litscoped.ScopedElementUsagesGotoHandler"/>
+        <gotoDeclarationHandler order="first"
+                                implementation="io.github.litscoped.PropertyGotoDeclarationHandler"/>
 
         <localInspection language="JavaScript"
                          applyToDialects="true"
@@ -94,6 +119,42 @@
                          enabledByDefault="true"
                          level="WEAK WARNING"
                          implementationClass="io.github.litscoped.UnknownEventInspection"/>
+        <localInspection language="JavaScript"
+                         applyToDialects="true"
+                         shortName="LitPropertyBinding"
+                         key="inspection.binding.display.name"
+                         groupPath="JavaScript and TypeScript"
+                         groupKey="inspection.group.name"
+                         enabledByDefault="true"
+                         level="WARNING"
+                         implementationClass="io.github.litscoped.PropertyBindingInspection"/>
+        <localInspection language="JavaScript"
+                         applyToDialects="true"
+                         shortName="LitScopedElementsDeclaration"
+                         key="inspection.declaration.display.name"
+                         groupPath="JavaScript and TypeScript"
+                         groupKey="inspection.group.name"
+                         enabledByDefault="true"
+                         level="WARNING"
+                         implementationClass="io.github.litscoped.ScopedElementsDeclarationInspection"/>
+        <localInspection language="JavaScript"
+                         applyToDialects="true"
+                         shortName="LitNonBubblingEvent"
+                         key="inspection.non.bubbling.display.name"
+                         groupPath="JavaScript and TypeScript"
+                         groupKey="inspection.group.name"
+                         enabledByDefault="true"
+                         level="WEAK WARNING"
+                         implementationClass="io.github.litscoped.NonBubblingEventInspection"/>
+        <localInspection language="JavaScript"
+                         applyToDialects="true"
+                         shortName="LitUnknownSlot"
+                         key="inspection.slot.display.name"
+                         groupPath="JavaScript and TypeScript"
+                         groupKey="inspection.group.name"
+                         enabledByDefault="true"
+                         level="WEAK WARNING"
+                         implementationClass="io.github.litscoped.UnknownSlotInspection"/>
         <localInspection language="JavaScript"
                          applyToDialects="true"
                          shortName="LitUnheardEvent"

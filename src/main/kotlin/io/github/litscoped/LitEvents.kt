@@ -306,6 +306,80 @@ object LitEvents {
         return result
     }
 
+    /**
+     * A visible dispatch of an event: the call creating it, `new CustomEvent(…)` / `new Event(…)`, a helper call
+     * (`this.fire(…)`), or the `super(…)` call of an `Event` subclass. [firedBy] is the class containing the call
+     * (for a subclass, the event class itself).
+     */
+    class EventDispatch(val call: JSCallExpression, val firedBy: JSClass?) {
+        val isHelperCall: Boolean get() = call !is JSNewExpression && call.methodExpression !is JSSuperExpression
+        val isSubclass: Boolean get() = call.methodExpression is JSSuperExpression
+
+        /** The second argument: the event options, or what a helper call passes (usually the detail). */
+        val secondArgument: JSExpression? get() = call.arguments.getOrNull(1)
+    }
+
+    /**
+     * The visible dispatches of [eventName] (see [EventDispatch]), and whether the event is also declared without
+     * one (JSDoc `@fires` on a class firing nothing visible, or a TypeScript event map entry): such events may be
+     * fired in ways that can't be seen.
+     */
+    class DispatchSummary(val dispatches: List<EventDispatch>, val declaredWithoutDispatch: Boolean)
+
+    fun dispatchSummary(project: Project, eventName: String): DispatchSummary =
+        ProjectSearch.cached(project, "dispatchSummary:$eventName") {
+            val dispatches = mutableListOf<EventDispatch>()
+            val sources = EventSources.scope(project)
+            for (file in ProjectSearch.filesWithAnyKey(project, listOf(LitIndex.string(eventName), LitIndex.DYNAMIC), sources)) {
+                ProgressManager.checkCanceled()
+                for (call in PsiTreeUtil.findChildrenOfType(file, JSCallExpression::class.java)) {
+                    if (!isDispatchCall(call) || evaluateName(call.arguments.firstOrNull()) != eventName) continue
+                    dispatches += EventDispatch(call, PsiTreeUtil.getParentOfType(call, JSClass::class.java))
+                }
+            }
+            val all = findDispatches(project, eventName)
+            val declared = all.any { location ->
+                val element = (location as? TemplateLocation)?.parent ?: location
+                element is PsiComment || PsiTreeUtil.getParentOfType(element, TypeScriptPropertySignature::class.java, false) != null
+            }
+            DispatchSummary(dispatches, declared)
+        }
+
+    /**
+     * Whether [dispatch] creates a bubbling event: true or false when its options are written in the call
+     * (`{ bubbles: true }`, or none at all), null when they can't be read (a helper call, options in a variable).
+     */
+    fun bubbles(dispatch: EventDispatch): Boolean? {
+        if (dispatch.isHelperCall) return null
+        val options = dispatch.secondArgument ?: return false
+        val literal = unwrapObject(options) ?: return null
+        if (literal.propertiesIncludingSpreads.any { it is com.intellij.lang.javascript.psi.JSSpreadExpression }) return null
+        val value = literal.findProperty("bubbles")?.value ?: return false
+        return when (value.text) {
+            "true" -> true
+            "false" -> false
+            else -> null
+        }
+    }
+
+    private fun unwrapObject(expression: JSExpression?): JSObjectLiteralExpression? = when (expression) {
+        is JSObjectLiteralExpression -> expression
+        is JSParenthesizedExpression -> unwrapObject(expression.innerExpression)
+        is TypeScriptAsExpression -> unwrapObject(expression.expression)
+        is TypeScriptSatisfiesExpression -> unwrapObject(expression.expression)
+        else -> null
+    }
+
+    /**
+     * The `detail` [dispatch] passes: the `detail` option of `new CustomEvent(…)` (or of a subclass's `super(…)`),
+     * or a helper call's second argument.
+     */
+    fun detailOf(dispatch: EventDispatch): JSExpression? {
+        val second = dispatch.secondArgument ?: return null
+        if (dispatch.isHelperCall) return second
+        return unwrapObject(second)?.findProperty("detail")?.value
+    }
+
     /** Places that listen to [eventName]: `@event-name=` template bindings and `addEventListener(...)` calls. */
     fun findListeners(project: Project, eventName: String): List<PsiElement> =
         ProjectSearch.cached(project, "listeners:$eventName") { computeListeners(project, eventName) }

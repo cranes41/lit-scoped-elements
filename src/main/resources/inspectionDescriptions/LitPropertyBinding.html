@@ -1,0 +1,15 @@
+<html>
+<body>
+Reports bindings in Lit templates that don't set the property they seem to, on elements whose class is known:
+<ul>
+  <li><code>?size=${…}</code> on a property whose type is known and isn't boolean: <code>?</code> only adds or
+      removes the attribute.</li>
+  <li><code>items="…"</code> or <code>?items</code> for a property declared with <code>attribute: false</code>:
+      no attribute sets it. Use <code>.items=${…}</code>.</li>
+  <li>An attribute named after a property whose attribute has another name, such as <code>maxcount</code> for a
+      property declared with <code>attribute: 'max-count'</code>.</li>
+</ul>
+<!-- tooltip end -->
+<p>The quick fixes switch to the binding or attribute name that sets the property.</p>
+</body>
+</html>

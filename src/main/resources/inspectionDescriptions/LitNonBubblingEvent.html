@@ -1,0 +1,13 @@
+<html>
+<body>
+Reports an <code>@my-event</code> binding on an element that doesn't fire <code>my-event</code> itself, when every
+visible dispatch of the event is created without <code>bubbles: true</code>. The listener then only hears events
+bubbling up from the elements inside it, and this one never does.
+<!-- tooltip end -->
+<p>
+  Dispatches made by helper calls, or whose options are in a variable, can't be read: the binding is then not
+  reported. When the event is fired in one place, the quick fix adds <code>bubbles: true</code> to it. An event that
+  must also leave a shadow root needs <code>composed: true</code> too.
+</p>
+</body>
+</html>

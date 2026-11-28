@@ -1,0 +1,13 @@
+<html>
+<body>
+Reports <code>scopedElements</code> declarations that have no effect:
+<ul>
+  <li>a member that is not <code>static</code>: <code>ScopedElementsMixin</code> reads the static one;</li>
+  <li>a class to which <code>ScopedElementsMixin</code> is not applied, when its whole hierarchy is known;</li>
+  <li>a tag registered twice in the same object: only the last entry counts;</li>
+  <li>a value that is not a custom element class: a literal, or a class that extends nothing.</li>
+</ul>
+<!-- tooltip end -->
+<p>Classes created by other mixins, or extending classes outside the project, are not reported.</p>
+</body>
+</html>

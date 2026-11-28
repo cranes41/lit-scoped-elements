@@ -1,3 +1,17 @@
+<h3>1.2.0</h3>
+<ul>
+  <li>Cmd/Ctrl+Click on a property binding (<code>.prop</code>, <code>attribute</code>, <code>?attribute</code>)
+      opens the property's declaration; hover shows its type, attribute, default value and description.</li>
+  <li>Find Usages and Rename of a reactive property include its bindings in templates.</li>
+  <li>Hover on <code>@my-event</code> shows the classes firing it, its type, its <code>detail</code> type and
+      whether it bubbles; <code>event.detail.</code> completes the detail keys in event handlers.</li>
+  <li>Completion of <code>slot="…"</code> and of <code>::part(…)</code> names; inspection for unknown slot
+      names.</li>
+  <li>New inspections: bindings that don't set the property (<code>?</code> on a non-boolean,
+      <code>attribute: false</code>, another attribute name), <code>scopedElements</code> declarations that have no
+      effect, and events listened to where they can't arrive because they don't bubble.</li>
+  <li>The <i>Lit Components</i> tool window lists the components, the elements they register and their events.</li>
+</ul>
 <h3>1.1.1</h3>
 <ul>
   <li>Completion of an element's reactive properties in templates: <code>.prop=${…}</code>, <code>attribute=""</code>
