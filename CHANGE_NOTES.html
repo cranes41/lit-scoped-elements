@@ -1,5 +1,14 @@
 <h3>1.1.1</h3>
 <ul>
+  <li>Completion of an element's reactive properties in templates: <code>.prop=${…}</code>, <code>attribute=""</code>
+      and <code>?attribute=${…}</code> for <code>Boolean</code> properties. Properties come from
+      <code>static properties</code>, the <code>get properties()</code> getter and <code>@property</code>, inherited
+      ones included; <code>state</code> properties and those already bound on the tag are left out.</li>
+  <li>Events declared with JSDoc <code>@fires</code> / <code>@event</code> or in a TypeScript <code>…EventMap</code>
+      interface are recognized, as are event names in <code>as const</code> and <code>satisfies</code> objects.</li>
+  <li>Settings can list files or folders, such as a package in <code>node_modules</code>, that are searched for fired
+      events.</li>
+  <li>Event targets in JavaScript code are shown with their call, file and line.</li>
   <li>Renaming a <code>scopedElements</code> key also renames the keys registering the same tag for a template it shares
       (a base class and a subclass), so no class loses its element.</li>
   <li>Rename refuses names that aren't valid custom element names.</li>
