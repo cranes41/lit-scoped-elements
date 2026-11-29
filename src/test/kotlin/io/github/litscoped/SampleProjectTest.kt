@@ -5,16 +5,27 @@ import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.lang.injection.InjectedLanguageManager
 import com.intellij.lang.javascript.psi.ecmal4.JSClass
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.util.ThrowableRunnable
 import java.io.File
 
-/** Runs the plugin on the real sources of `sample-project/` and checks what its comments promise. */
+/**
+ * Runs the plugin on the real sources of `../sample-project/` (shared with the VS Code extension) and checks what its
+ * comments promise. Skipped when the folder is missing.
+ */
 class SampleProjectTest : BasePlatformTestCase() {
 
-    override fun getTestDataPath(): String = File("sample-project").absolutePath
+    private val sampleProject = File(System.getProperty("lit.sampleProject") ?: "../sample-project").absoluteFile
+
+    override fun getTestDataPath(): String = sampleProject.path
+
+    override fun runTestRunnable(testRunnable: ThrowableRunnable<Throwable>) {
+        if (!sampleProject.isDirectory) return println("$name skipped: no sample project at $sampleProject")
+        super.runTestRunnable(testRunnable)
+    }
 
     override fun setUp() {
         super.setUp()
-        myFixture.copyDirectoryToProject("src", "src")
+        if (sampleProject.isDirectory) myFixture.copyDirectoryToProject("src", "src")
         myFixture.enableInspections(MissingScopedElementInspection())
     }
 
@@ -58,6 +69,61 @@ class SampleProjectTest : BasePlatformTestCase() {
             problems.toString(), 3,
             problems.count { it.startsWith("Scoped element") || it.startsWith("Nothing in the project") },
         )
+    }
+
+    fun testProductEditor() {
+        val path = "src/features/product-editor.js"
+        myFixture.enableInspections(
+            PropertyBindingInspection(), ScopedElementsDeclarationInspection(), NonBubblingEventInspection(), UnknownSlotInspection(),
+        )
+        myFixture.configureFromTempProjectFile(path)
+        val problems = myFixture.doHighlighting(HighlightSeverity.WEAK_WARNING).mapNotNull { it.description }.toSet()
+        val expected = listOf(
+            "'heading' of UiDialog has type String, not Boolean: ?heading only adds or removes the attribute",
+            "Property 'size' of UiDialog is declared with attribute: false: no attribute sets it",
+            "'dismissLabel' doesn't set 'dismissLabel' of UiDialog, whose attribute is 'dismiss-label'",
+            "'dialog-opened' is fired without bubbles: true and <section> doesn't fire it itself, so this listener never hears it",
+            "<ui-dialog> has no slot named 'heading' (slots: header, footer): this content is not displayed",
+            "ScopedElementsMixin is not applied to WithoutMixin: its scopedElements are ignored",
+            "scopedElements must be static: an instance member is ignored",
+            "'ui-badge' is registered again later in this object: this entry is ignored",
+            "Formatter is not a custom element class: <ui-formatter> can't be registered with it",
+        )
+        for (message in expected) assertTrue("$message\n$problems", message in problems)
+
+        // Property bindings -> the properties of UiDialog.
+        val host = InjectedLanguageManager.getInstance(project).getTopLevelFile(myFixture.file)
+        for ((marker, property) in listOf(".open=" to "open", "heading=\"Edit" to "heading", "dismiss-label=\"Cancel" to "dismissLabel")) {
+            val offset = host.text.indexOf(marker) + 2
+            val target = PropertyGotoDeclarationHandler().getGotoDeclarationTargets(host.findElementAt(offset), offset, null)?.singleOrNull()
+            assertEquals(marker, "ui-dialog.js:$property", target?.let { "${it.containingFile.name}:${(it as com.intellij.psi.PsiNamedElement).name}" })
+        }
+
+        // Slot and part names, and the keys of the event's detail.
+        assertTrue(completionsAt(host.text.indexOf("slot=\"footer\"") + 6).containsAll(listOf("header", "footer")))
+        assertTrue(completionsAt(host.text.indexOf("::part(frame)") + 7).containsAll(listOf("backdrop", "frame", "header", "close")))
+        assertTrue(completionsAt(host.text.indexOf("detail.reason") + 7).containsAll(listOf("reason", "heading")))
+
+        val editor = ComponentGraph.build(project).single { it.name == "ProductEditor" }
+        assertEquals(listOf("ui-button:UiButton", "ui-dialog:UiDialog"), editor.elements.map { "${it.tagName}:${it.className}" })
+        assertEquals(listOf("dialog-closed", "dialog-opened"), editor.listens)
+    }
+
+    fun testNoNewProblemsInOtherFiles() {
+        myFixture.enableInspections(
+            PropertyBindingInspection(), ScopedElementsDeclarationInspection(), NonBubblingEventInspection(), UnknownSlotInspection(),
+        )
+        val newMessages = Regex("not Boolean|attribute: false|whose attribute is|without bubbles|no slot named|ScopedElementsMixin is not|must be static|registered again|not a custom element class")
+        for (path in listOf("src/my-app.js", "src/features/notifications.js", "src/features/team-panel.js", "src/components/ui-dialog.js")) {
+            myFixture.configureFromTempProjectFile(path)
+            val found = myFixture.doHighlighting(HighlightSeverity.WEAK_WARNING).mapNotNull { it.description }.filter { newMessages.containsMatchIn(it) }
+            assertEmpty(path, found)
+        }
+    }
+
+    private fun completionsAt(offset: Int): List<String> {
+        myFixture.editor.caretModel.moveToOffset(offset)
+        return myFixture.completeBasic()?.map { it.lookupString }.orEmpty()
     }
 
     fun testScopedElementKeyToTemplates() {

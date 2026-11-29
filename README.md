@@ -127,9 +127,22 @@ Requires JDK 25. Gradle downloads one if none is installed.
 ./gradlew runIde -Pscreenshots   # regenerates the Marketplace screenshots in build/screenshots, then exits
 ```
 
-`-Pscreenshots` adds a development-only tour (`src/screenshots`) that runs on a copy of `sample-project`, triggers
+`-Pscreenshots` adds a development-only tour (`src/screenshots`) that runs on a copy of `../sample-project`, triggers
 each feature with the IDE's own actions, and paints the IDE windows to PNG. The published plugin never contains it.
 The current screenshots are in [`docs/screenshots`](docs/screenshots).
+
+UI tests (`src/testUi`, IntelliJ Starter + Driver) start a real WebStorm with the plugin zip installed, on a temporary
+copy of `../sample-project`, and drive it: Go to Declaration, highlighting, Quick Documentation, the Lit Components
+tool window, completion, Alt+Enter and Rename. They are not part of `test` or `check`:
+
+```bash
+./gradlew testUi                                                  # downloads WebStorm `platformVersion` the first time
+./gradlew testUi -PuiTestIdePath=$HOME/Applications/WebStorm.app  # or uses an installed WebStorm
+```
+
+A WebStorm window opens for a few minutes; downloads, logs and screenshots go to `build/ui-test`. The completion and
+Alt+Enter tests need the keyboard focus in that window: they are skipped when the screen is locked or another
+application stays in front (macOS).
 
 To build against a local WebStorm instead of downloading it, and reuse its bundled JDK:
 
