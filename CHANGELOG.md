@@ -2,6 +2,10 @@
 
 The notes shown on JetBrains Marketplace and in the IDE come from `CHANGE_NOTES.html`: keep both in step.
 
+## 1.2.1 – 2026-12-14
+
+- No longer uses deprecated or experimental IntelliJ Platform API (reported by the Plugin Verifier).
+
 ## 1.2.0 – 2026-11-28
 
 - Cmd/Ctrl+Click on a property binding (`.prop`, `attribute`, `?attribute`) opens the property's declaration; hover

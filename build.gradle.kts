@@ -11,6 +11,11 @@ version = providers.gradleProperty("pluginVersion").get()
 
 kotlin {
     jvmToolchain(25)
+    compilerOptions {
+        // Don't generate bridges to the default methods of platform interfaces (e.g. ToolWindowFactory) in classes
+        // that implement them: the Plugin Verifier reports those bridges as uses of deprecated or experimental API.
+        jvmDefault = org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode.NO_COMPATIBILITY
+    }
 }
 
 repositories {

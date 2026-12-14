@@ -9,7 +9,9 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.SimpleModificationTracker
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.WriteAction
-import com.intellij.openapi.roots.AdditionalLibraryRootsListener
+import com.intellij.openapi.project.RootsChangeRescanningInfo
+import com.intellij.openapi.roots.ex.ProjectRootManagerEx
+import com.intellij.openapi.util.EmptyRunnable
 import com.intellij.openapi.vfs.VirtualFile
 
 /** Project settings of the plugin, stored in `.idea/litScopedElements.xml`. */
@@ -78,9 +80,9 @@ class LitSettings(private val project: Project) : PersistentStateComponent<LitSe
         if (oldOutside == newOutside) return
         val fire = {
             WriteAction.run<RuntimeException> {
-                AdditionalLibraryRootsListener.fireAdditionalLibraryChanged(
-                    project, LitBundle.message("settings.event.sources.library"), oldOutside, newOutside,
-                    EventSourcesLibraryProvider.LIBRARY_ID,
+                // Re-reads EventSourcesLibraryProvider's roots and indexes what changed.
+                ProjectRootManagerEx.getInstanceEx(project).makeRootsChange(
+                    EmptyRunnable.getInstance(), RootsChangeRescanningInfo.RESCAN_DEPENDENCIES_IF_NEEDED,
                 )
             }
         }
