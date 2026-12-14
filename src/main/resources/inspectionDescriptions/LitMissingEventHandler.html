@@ -1,0 +1,14 @@
+<html>
+<body>
+Reports <code>@my-event=${this.onSelect}</code> in a Lit template when the class has no member
+<code>onSelect</code>, nor its super classes.
+<!-- tooltip end -->
+<p>
+  The quick fix creates the method before <code>render()</code>, with the type of the event when every dispatch
+  creates the same one (<code>CustomEvent&lt;{ id: number }&gt;</code>), or the DOM type of a native event
+  (<code>MouseEvent</code> for <code>click</code>): a parameter type in TypeScript, a JSDoc <code>@param</code> in
+  JavaScript. TypeScript already reports the missing member: in TypeScript files, only the quick fix is offered.
+  Classes with a mixin other than <code>ScopedElementsMixin</code> in their hierarchy are not checked.
+</p>
+</body>
+</html>

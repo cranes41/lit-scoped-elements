@@ -28,6 +28,7 @@ import com.intellij.psi.util.PsiTreeUtil
  * @param attribute the attribute it is set from (lowercased name by default), null with `attribute: false`
  * @param type the `type` option (`String`, `Boolean`…) or the TypeScript type, when known
  * @param attributeExplicit true when [attribute] is given by an `attribute: '…'` option, so it doesn't follow the name
+ * @param description, [defaultValue] given by a `custom-elements.json` manifest (read from the code otherwise)
  */
 data class LitProperty(
     val name: String,
@@ -36,6 +37,8 @@ data class LitProperty(
     val owner: JSClass,
     val declaration: PsiElement,
     val attributeExplicit: Boolean = false,
+    val description: String? = null,
+    val defaultValue: String? = null,
 ) {
     val isBoolean: Boolean get() = type == "Boolean" || type == "boolean"
 
@@ -60,6 +63,9 @@ data class LitProperty(
  * - the `@property({...})` decorator on a field or accessor
  *
  * Internal state (`state: true`, `@state()`, `@internalProperty()`) is left out: it can't be set from a template.
+ *
+ * Classes of packages are read in their compiled JavaScript (see [LibrarySources]), where decorators become
+ * `__decorate([property(…)], Cls.prototype, "name")` calls, and in their `custom-elements.json` manifest.
  */
 object LitProperties {
 
@@ -75,10 +81,11 @@ object LitProperties {
         val queue = ArrayDeque(listOf(cls))
         val visited = HashSet<JSClass>()
         while (queue.isNotEmpty() && visited.size < 32) {
-            val current = queue.removeFirst()
+            val current = LibrarySources.implementationOf(queue.removeFirst())
             if (!visited.add(current)) continue
             ProgressManager.checkCanceled()
             for (property in ownProperties(current)) result.putIfAbsent(property.name, property)
+            for (property in fromManifest(current)) result.putIfAbsent(property.name, property)
             queue.addAll(ScopedElements.superClassesOf(current))
         }
         CachedValueProvider.Result.create(result.values.toList(), PsiModificationTracker.MODIFICATION_COUNT)
@@ -108,6 +115,7 @@ object LitProperties {
      * assigned to `this.<name>` in the constructor.
      */
     fun defaultValue(property: LitProperty): String? {
+        property.defaultValue?.let { return it }
         val cls = property.owner
         cls.findFieldByName(property.name)?.initializer?.let { return it.text }
         val constructor = cls.constructor ?: return null
@@ -129,6 +137,7 @@ object LitProperties {
      * Block tags (`@type`, …) are left out.
      */
     fun description(property: LitProperty): String? {
+        property.description?.let { return it }
         val candidates = listOfNotNull(property.declaration, property.owner.findFieldByName(property.name))
         for (candidate in candidates) {
             val comment = docCommentOf(candidate) ?: continue
@@ -162,7 +171,73 @@ object LitProperties {
         return lines.takeWhile { !it.startsWith("@") }.joinToString(" ").trim().replace(Regex("""\s+"""), " ")
     }
 
-    private fun ownProperties(cls: JSClass): List<LitProperty> = fromStaticProperties(cls) + fromDecorators(cls)
+    /**
+     * The object literal of [cls]'s own `static properties` (field initializer, or the only object a
+     * `static get properties()` getter returns), where a new property can be added.
+     */
+    fun propertiesObject(cls: JSClass): JSObjectLiteralExpression? {
+        cls.fields.filter { it.name == PROPERTIES }.firstNotNullOfOrNull { objectLiteral(it.initializer) }?.let { return it }
+        val getter = cls.functions.firstOrNull { it.name == PROPERTIES && it.isGetProperty } ?: return null
+        return PsiTreeUtil.findChildrenOfType(getter, JSReturnStatement::class.java)
+            .filter { PsiTreeUtil.getParentOfType(it, JSFunction::class.java) == getter }
+            .mapNotNull { objectLiteral(it.expression) }
+            .singleOrNull()
+    }
+
+    /** True when [cls] declares its own properties with `@property()` decorators. */
+    fun declaresWithDecorators(cls: JSClass): Boolean = fromDecorators(cls).isNotEmpty()
+
+    private fun ownProperties(cls: JSClass): List<LitProperty> = fromStaticProperties(cls) + fromDecorators(cls) + fromCompiledDecorators(cls)
+
+    /**
+     * The properties the `custom-elements.json` manifest of [cls]'s package describes. The declaration is the field
+     * of the class when it has one, the manifest otherwise.
+     */
+    private fun fromManifest(cls: JSClass): List<LitProperty> {
+        val element = CustomElementsManifests.elementFor(cls) ?: return emptyList()
+        val manifestFile by lazy { cls.containingFile?.originalFile?.virtualFile?.let(CustomElementsManifests::packageRootOf) }
+        return element.properties.mapNotNull { property ->
+            val declaration: PsiElement = cls.findFieldByName(property.name)
+                ?: manifestFile?.let { root -> manifestPsi(cls, root) }
+                ?: return@mapNotNull null
+            LitProperty(
+                property.name, property.attribute, property.type, cls, declaration,
+                attributeExplicit = property.attribute != null && property.attribute != property.name.lowercase(),
+                description = property.description, defaultValue = property.default,
+            )
+        }
+    }
+
+    private fun manifestPsi(cls: JSClass, packageRoot: com.intellij.openapi.vfs.VirtualFile): PsiElement? {
+        val manifest = CustomElementsManifests.all(cls.project).firstOrNull { it.packageRoot == packageRoot } ?: return null
+        return com.intellij.psi.PsiManager.getInstance(cls.project).findFile(manifest.file)
+    }
+
+    /**
+     * Decorators as TypeScript and esbuild compile them, after the class:
+     * `__decorate([property({ type: String })], MyEl.prototype, "label", void 0)` (`__decorateClass` for esbuild).
+     */
+    private fun fromCompiledDecorators(cls: JSClass): List<LitProperty> {
+        val name = cls.name ?: return emptyList()
+        val file = cls.containingFile ?: return emptyList()
+        if (!file.text.contains("__decorate")) return emptyList()
+        val result = mutableListOf<LitProperty>()
+        for (call in PsiTreeUtil.findChildrenOfType(file, JSCallExpression::class.java)) {
+            val callee = (call.methodExpression as? JSReferenceExpression)?.referenceName ?: continue
+            if (callee != "__decorate" && callee != "__decorateClass") continue
+            val arguments = call.arguments
+            val target = arguments.getOrNull(1) as? JSReferenceExpression ?: continue
+            if (target.referenceName != "prototype" || (target.qualifier as? JSReferenceExpression)?.referenceName != name) continue
+            val member = LitEvents.literalString(arguments.getOrNull(2)) ?: continue
+            val decorators = (arguments.firstOrNull() as? com.intellij.lang.javascript.psi.JSArrayLiteralExpression)?.expressions.orEmpty()
+                .filterIsInstance<JSCallExpression>()
+            val names = decorators.map { (it.methodExpression as? JSReferenceExpression)?.referenceName }
+            if (names.any { it in STATE_DECORATORS }) continue
+            val decorator = decorators.firstOrNull { (it.methodExpression as? JSReferenceExpression)?.referenceName == "property" } ?: continue
+            result += property(member, objectLiteral(decorator.arguments.firstOrNull()), null, cls, arguments[2])
+        }
+        return result.distinctBy { it.name }
+    }
 
     private fun fromStaticProperties(cls: JSClass): List<LitProperty> {
         val objects = mutableListOf<JSObjectLiteralExpression>()

@@ -32,7 +32,9 @@ class MyCard extends ScopedElementsMixin(LitElement) {
   `@event` attributes.
 - **Properties**: Cmd/Ctrl+Click on `.prop`, `attribute` or `?attribute` of an element opens the property's
   declaration in the element's class (or the super class declaring it).
-- **Hover** on a tag shows the class it resolves to, its file, and where it is registered. On a property binding:
+- **Hover** on a tag shows the class it resolves to, its file, where it is registered, and the element's API: its
+  description, reactive properties (type and attribute), events, slots, CSS parts and CSS custom properties
+  (`custom-elements.json`, or JSDoc `@cssprop`). On a property binding:
   its type, attribute, default value, JSDoc description and class. On `@my-event`: the classes firing it, the event
   type (`CustomEvent<{ id: number }>` or an `Event` subclass), the type of its `detail`, and whether it bubbles.
 - **Lit Components tool window** (right side): every class with `scopedElements`, the elements it registers (a
@@ -79,6 +81,18 @@ class MyCard extends ScopedElementsMixin(LitElement) {
   when every visible dispatch is created without `bubbles: true`. The quick fix adds `bubbles: true` when the event
   is fired in one place.
 - **Unknown slot name** (weak warning): `slot="…"` naming no slot of the parent element's class.
+- **Binding to a property the element doesn't have**: `.userNmae=${…}` when the element's class has no such
+  property, field or accessor (DOM properties such as `.hidden` or `.ariaLabel` excepted), with *did you mean* for
+  close names; an attribute (`lable="…"`) only when a property's attribute has a close name. Quick fixes use the
+  closest name, or add the property to the class (an entry of `static properties`, an `@property()` field when the
+  class uses decorators, or a new `static properties`). Classes with an unknown mixin in their hierarchy are skipped.
+- **Event handler method that doesn't exist**: `@select=${this.onSelect}` when the class has no `onSelect`. The quick
+  fix creates it before `render()`, typed with the event: `onSelect(event: CustomEvent<{ id: number }>)` in
+  TypeScript, a JSDoc `@param` in JavaScript, `MouseEvent` for `click`. In TypeScript, which reports the missing
+  member itself, only the quick fix is offered.
+- **Event listened to where it can't arrive (no composed)** (weak warning): `@my-event` on an element that doesn't
+  fire it and has no content in the template, so the event can only come from its shadow root, while every
+  dispatch bubbles without `composed: true`: it stops at the shadow root. The quick fix adds `composed: true`.
 
 ### What the plugin understands
 - `static scopedElements = {...}` and `static get scopedElements() { return {...}; }`, including getters with
@@ -98,6 +112,13 @@ class MyCard extends ScopedElementsMixin(LitElement) {
   `@event my-event` on the element class (the custom elements manifest convention), and entries of a TypeScript
   event map (`interface HTMLElementEventMap { 'my-event': CustomEvent }`). They count for navigation, completion,
   and the *never fired* inspection.
+- **Elements of packages** (`node_modules`): imports of most packages resolve to TypeScript declarations
+  (`button.d.ts`), which don't say which fields are reactive properties. The plugin reads the compiled JavaScript
+  next to them instead (`button.js`), including decorators compiled to `__decorate([property(…)], …)` calls, and the
+  package's `custom-elements.json` manifest (named by `customElements` in its `package.json`, or at its root or in
+  `dist/`): properties and attributes, events, slots, CSS parts and custom properties. Tags a manifest defines
+  globally resolve without `scopedElements`, and *Add to scopedElements* imports their class from the package
+  (`import { SlButton } from 'ui-lib'`).
 - JavaScript and TypeScript. Interpolations (`${...}`) and HTML comments in templates are ignored.
 
 ### Settings (Settings → Languages & Frameworks → Lit Scoped Elements)
@@ -113,6 +134,7 @@ class MyCard extends ScopedElementsMixin(LitElement) {
   `dispatch` or `listen`.
 - Slots and parts are read from the templates written in the element class and its super classes: those rendered
   by functions outside the class aren't seen (and the *Unknown slot name* inspection then stays silent).
+- The *Lit Components* tool window lists the project's own components, not those of packages.
 - `detail` keys come from object literals passed as `detail`; a type written as a TypeScript type argument is shown
   on hover but its keys aren't completed.
 

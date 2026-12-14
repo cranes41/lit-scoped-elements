@@ -1,0 +1,14 @@
+<html>
+<body>
+Reports an <code>@my-event</code> binding on a custom element that can only hear <code>my-event</code> from inside
+its shadow root, when every dispatch of the event bubbles but none is <code>composed: true</code>: such an event
+stops at the shadow root and never reaches the element.
+<!-- tooltip end -->
+<p>
+  The binding is reported when the element doesn't fire the event itself and has no content in the template (an
+  element passed as its child, in its light DOM, would reach it). Dispatches made by helper calls, or whose options
+  are in a variable, can't be read: the binding is then not reported. When the event is fired in one place, the
+  quick fix adds <code>composed: true</code> to it.
+</p>
+</body>
+</html>

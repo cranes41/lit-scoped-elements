@@ -32,7 +32,8 @@ import com.intellij.psi.xml.XmlTag
  * manifest convention on the classes (`@slot icon - …`, `@csspart label - …`).
  *
  * [complete] is false when a name can't be read (`name=${…}`) or when no template was found in the classes:
- * names may then be missing, so nothing should be reported as unknown.
+ * names may then be missing, so nothing should be reported as unknown. A class described by the
+ * `custom-elements.json` manifest of its package counts as complete: the manifest is its published contract.
  */
 data class ElementShape(val slots: Set<String>, val hasDefaultSlot: Boolean, val parts: Set<String>, val complete: Boolean)
 
@@ -53,13 +54,19 @@ object ElementShapes {
         var hasDefault = false
         var complete = true
         var templates = 0
+        var described = false
         val hierarchy = LinkedHashSet<JSClass>()
         val queue = ArrayDeque(listOf(cls))
         while (queue.isNotEmpty() && hierarchy.size < 16) {
-            val current = queue.removeFirst()
+            val current = LibrarySources.implementationOf(queue.removeFirst())
             if (hierarchy.add(current)) queue.addAll(ScopedElements.superClassesOf(current))
         }
         for (current in hierarchy) {
+            CustomElementsManifests.elementFor(current)?.let { element ->
+                described = true
+                for (slot in element.slots) if (slot.name.isEmpty()) hasDefault = true else slots += slot.name
+                element.parts.mapTo(parts) { it.name }
+            }
             for (template in PsiTreeUtil.findChildrenOfType(current, JSStringTemplateExpression::class.java)) {
                 if (!ScopedElements.isLitHtmlTemplate(template)) continue
                 templates++
@@ -92,7 +99,7 @@ object ElementShapes {
                 DOC_PART.findAll(comment.text).mapTo(parts) { it.groupValues[1] }
             }
         }
-        return ElementShape(slots, hasDefault, parts, complete && templates > 0)
+        return ElementShape(slots, hasDefault, parts, complete && (templates > 0 || described))
     }
 
     private fun docComments(cls: JSClass): List<PsiComment> {

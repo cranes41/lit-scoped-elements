@@ -61,6 +61,19 @@ object TemplateAttributes {
     fun ofCustomElements(template: JSStringTemplateExpression): List<TemplateAttribute> =
         of(template).filter { ScopedElements.isCustomElementName(it.tagName) }
 
+    /** The expression of [attribute]'s `${…}` value, if it has one. */
+    fun valueExpression(template: JSStringTemplateExpression, attribute: TemplateAttribute): com.intellij.lang.javascript.psi.JSExpression? {
+        if (!attribute.interpolated) return null
+        val text = template.text
+        val nameEnd = attribute.nameRange.endOffset
+        return template.arguments.firstOrNull { argument ->
+            val start = argument.textRange.startOffset - template.textRange.startOffset
+            start >= nameEnd && VALUE_START.matches(text.substring(nameEnd, start))
+        }
+    }
+
+    private val VALUE_START = Regex("""\s*=\s*["']?\$\{\s*""")
+
     /** The attribute whose name (prefix included) contains [offset], relative to [template]. */
     fun at(template: JSStringTemplateExpression, offset: Int): TemplateAttribute? =
         of(template).firstOrNull { offset >= it.fullRange.startOffset && offset <= it.fullRange.endOffset }

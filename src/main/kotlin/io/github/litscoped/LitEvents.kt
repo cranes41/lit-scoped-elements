@@ -203,7 +203,7 @@ object LitEvents {
         }.toList()
 
     /** The doc comment of [cls]: inside the class element (as parsed) or right before it. */
-    private fun docComments(cls: JSClass): List<PsiComment> {
+    fun docComments(cls: JSClass): List<PsiComment> {
         val result = PsiTreeUtil.getChildrenOfTypeAsList(cls, PsiComment::class.java).toMutableList()
         var previous = cls.prevSibling
         while (previous is PsiWhiteSpace) previous = previous.prevSibling
@@ -266,6 +266,8 @@ object LitEvents {
                 }
             }
         }
+        // Events of library elements described in a custom-elements.json manifest.
+        all += manifestEvents(project, eventName)
         // An event map entry only says the event exists: a target when nothing else is found.
         if (all.isEmpty()) all += eventMapEntries(project, eventName).map { it to null }
         return all.distinctBy { it.first }
@@ -291,6 +293,24 @@ object LitEvents {
         val oneLine = summary.replace(Regex("""\s+"""), " ")
         return if (oneLine.length > 80) oneLine.take(77) + "…" else oneLine
     }
+
+    /** The `events` entries named [eventName] in the custom-elements.json manifests, with the class they belong to. */
+    private fun manifestEvents(project: Project, eventName: String): List<Pair<PsiElement, JSClass?>> {
+        val result = mutableListOf<Pair<PsiElement, JSClass?>>()
+        for (manifest in CustomElementsManifests.all(project)) {
+            for (element in manifest.elements) {
+                if (element.events.none { it.name == eventName }) continue
+                val (file, range) = CustomElementsManifests.locate(project, manifest, eventName) ?: continue
+                val cls = CustomElementsManifests.classOf(project, manifest, element)
+                result += TemplateLocation(file, range, "${element.className} @fires $eventName") to cls?.let(LibrarySources::implementationOf)
+            }
+        }
+        return result
+    }
+
+    /** True for a target found in a custom-elements.json manifest (see [manifestEvents]). */
+    private fun isManifestLocation(location: PsiElement): Boolean =
+        location is TemplateLocation && location.containingFile.name.endsWith(".json")
 
     /** Names of the entries of TypeScript event maps declaring [eventName]. */
     private fun eventMapEntries(project: Project, eventName: String): List<PsiElement> {
@@ -339,6 +359,7 @@ object LitEvents {
             }
             val all = findDispatches(project, eventName)
             val declared = all.any { location ->
+                if (isManifestLocation(location)) return@any true
                 val element = (location as? TemplateLocation)?.parent ?: location
                 element is PsiComment || PsiTreeUtil.getParentOfType(element, TypeScriptPropertySignature::class.java, false) != null
             }
@@ -349,12 +370,17 @@ object LitEvents {
      * Whether [dispatch] creates a bubbling event: true or false when its options are written in the call
      * (`{ bubbles: true }`, or none at all), null when they can't be read (a helper call, options in a variable).
      */
-    fun bubbles(dispatch: EventDispatch): Boolean? {
+    fun bubbles(dispatch: EventDispatch): Boolean? = option(dispatch, "bubbles")
+
+    /** Whether [dispatch] creates an event crossing shadow roots (`composed: true`); null when it can't be read. */
+    fun composed(dispatch: EventDispatch): Boolean? = option(dispatch, "composed")
+
+    private fun option(dispatch: EventDispatch, name: String): Boolean? {
         if (dispatch.isHelperCall) return null
         val options = dispatch.secondArgument ?: return false
         val literal = unwrapObject(options) ?: return null
         if (literal.propertiesIncludingSpreads.any { it is com.intellij.lang.javascript.psi.JSSpreadExpression }) return null
-        val value = literal.findProperty("bubbles")?.value ?: return false
+        val value = literal.findProperty(name)?.value ?: return false
         return when (value.text) {
             "true" -> true
             "false" -> false
@@ -414,6 +440,7 @@ object LitEvents {
         for (current in classHierarchy(cls)) {
             ProgressManager.checkCanceled()
             documentedEvents(current).mapTo(names) { it.name }
+            CustomElementsManifests.elementFor(current)?.events?.mapTo(names) { it.name }
             for (call in PsiTreeUtil.findChildrenOfType(current, JSCallExpression::class.java)) {
                 if (call.methodExpression is JSSuperExpression) continue
                 if (isDispatchCall(call)) {
@@ -447,11 +474,12 @@ object LitEvents {
             newExpression?.takeIf { it.methodExpression == reference.element }
         }
 
-    private fun classHierarchy(cls: JSClass): Set<JSClass> {
+    /** [cls] and its super classes; classes of packages are read in their compiled code (see [LibrarySources]). */
+    fun classHierarchy(cls: JSClass): Set<JSClass> {
         val result = LinkedHashSet<JSClass>()
         val queue = ArrayDeque(listOf(cls))
         while (queue.isNotEmpty() && result.size < 32) {
-            val current = queue.removeFirst()
+            val current = LibrarySources.implementationOf(queue.removeFirst())
             if (result.add(current)) queue.addAll(ScopedElements.superClassesOf(current))
         }
         return result

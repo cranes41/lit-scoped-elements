@@ -18,7 +18,8 @@ object ElementClassFinder {
      * The class for [tagName], looked up in order:
      * 1. the class registered for the tag in another `scopedElements`
      * 2. a global definition (`customElements.define` / `@customElement`)
-     * 3. a class named after the tag (`my-card` → `MyCard`)
+     * 3. an element of a package described with that tag in its custom-elements.json manifest
+     * 4. a class named after the tag (`my-card` → `MyCard`)
      */
     fun find(project: Project, tagName: String): JSClass? =
         ProjectSearch.cached(project, "class-for:$tagName") { listOfNotNull(compute(project, tagName)) }.firstOrNull()
@@ -26,6 +27,9 @@ object ElementClassFinder {
     private fun compute(project: Project, tagName: String): JSClass? {
         registeredElsewhere(project, tagName)?.let { return it }
         GlobalElements.findDefinitions(project, tagName).firstNotNullOfOrNull { it.elementClass }?.let { return it }
+        CustomElementsManifests.elementsForTag(project, tagName)
+            .firstNotNullOfOrNull { (manifest, element) -> CustomElementsManifests.classOf(project, manifest, element) }
+            ?.let { return it }
         return byName(project, AddToScopedElementsFix.classNameFor(tagName))
     }
 

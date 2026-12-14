@@ -4,7 +4,7 @@ import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.testFramework.LightPlatformTestCase
+import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.VfsTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -112,7 +112,7 @@ class EventSourcePathsTest : BasePlatformTestCase() {
 
     private fun folder(name: String, fileName: String, content: String): VirtualFile {
         val dir = WriteAction.computeAndWait<VirtualFile, Exception> {
-            LightPlatformTestCase.getSourceRoot().parent.let { it.findChild(name) ?: it.createChildDirectory(this, name) }
+            ModuleRootManager.getInstance(module).sourceRoots.single().parent.let { it.findChild(name) ?: it.createChildDirectory(this, name) }
         }
         created += dir
         VfsTestUtil.createFile(dir, fileName, content)

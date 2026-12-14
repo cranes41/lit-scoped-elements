@@ -15,8 +15,8 @@ object Imports {
     private val EXTENSION = Regex("""\.(m?[jt]sx?)$""")
 
     /**
-     * Imports [cls] into [file] unless it is declared or imported there already. The path is relative and
-     * follows the file's style: with an extension when its relative imports have one (`.ts` becomes `.js`,
+     * Imports [cls] into [file] unless it is declared or imported there already. A class of a package in
+     * `node_modules` is imported by the package's name; otherwise the path is relative and follows the file's style: with an extension when its relative imports have one (`.ts` becomes `.js`,
      * the ES module convention), without otherwise.
      */
     fun ensureImported(file: PsiFile, cls: JSClass) {
@@ -30,11 +30,14 @@ object Imports {
         val word = Regex("""\b${Regex.escape(name)}\b""")
         if (imports.any { word.containsMatchIn(it.text.substringBefore(" from ")) }) return
 
-        var path = FileUtil.getRelativePath(origin.parent.path, target.path, '/') ?: return
-        if (!path.startsWith(".")) path = "./$path"
-        val relativeImports = imports.mapNotNull { RELATIVE_PATH.find(it.text)?.groupValues?.get(1) }
-        val withExtension = relativeImports.isEmpty() || relativeImports.any { EXTENSION.containsMatchIn(it) }
-        path = if (withExtension) path.replace(Regex("""\.tsx?$"""), ".js") else path.replace(EXTENSION, "")
+        // A class of a package is imported by the package's name, never by a path into node_modules.
+        val path = CustomElementsManifests.importSpecifier(target) ?: run {
+            var relative = FileUtil.getRelativePath(origin.parent.path, target.path, '/') ?: return
+            if (!relative.startsWith(".")) relative = "./$relative"
+            val relativeImports = imports.mapNotNull { RELATIVE_PATH.find(it.text)?.groupValues?.get(1) }
+            val withExtension = relativeImports.isEmpty() || relativeImports.any { EXTENSION.containsMatchIn(it) }
+            if (withExtension) relative.replace(Regex("""\.tsx?$"""), ".js") else relative.replace(EXTENSION, "")
+        }
 
         val isDefault = cls.text.startsWith("export default") || cls.parent?.text?.startsWith("export default") == true
         val text = if (isDefault) "import $name from '$path';" else "import { $name } from '$path';"

@@ -2,6 +2,19 @@
 
 The notes shown on JetBrains Marketplace and in the IDE come from `CHANGE_NOTES.html`: keep both in step.
 
+## 1.3.0 – 2026-12-14
+
+- Elements of packages: properties, events, slots and parts are read from the compiled JavaScript next to the
+  TypeScript declarations imports resolve to (decorators compiled to `__decorate` calls included), and from the
+  package's `custom-elements.json` manifest. Tags a manifest defines globally resolve, and adding one to
+  `scopedElements` imports it from the package.
+- Hover on a tag shows the element's API: properties, events, slots, CSS parts and CSS custom properties.
+- New inspection: bindings to a property the element doesn't have (`.userNmae`), with *did you mean* and a quick fix
+  adding the property to the class.
+- New inspection: `@event=${this.onX}` when the method doesn't exist; the quick fix creates it, typed with the event.
+- New inspection: events listened to where they can't arrive because they aren't `composed`; the quick fix adds
+  `composed: true`.
+
 ## 1.2.1 – 2026-12-14
 
 - No longer uses deprecated or experimental IntelliJ Platform API (reported by the Plugin Verifier).

@@ -5,7 +5,7 @@ import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
 import com.intellij.psi.util.PsiTreeUtil
-import com.intellij.testFramework.LightPlatformTestCase
+import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.VfsTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
@@ -90,7 +90,7 @@ class EventSourcesTest : BasePlatformTestCase() {
 
     fun testLibrariesAreSearchedOnlyWhenEnabled() {
         val libraryRoot = WriteAction.computeAndWait<VirtualFile, Exception> {
-            LightPlatformTestCase.getSourceRoot().parent.createChildDirectory(this, "fake-node-modules")
+            ModuleRootManager.getInstance(module).sourceRoots.single().parent.createChildDirectory(this, "fake-node-modules")
         }
         VfsTestUtil.createFile(
             libraryRoot, "lib-el.js",

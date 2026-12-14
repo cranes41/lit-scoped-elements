@@ -17,19 +17,23 @@
       <li><b>Completion</b> of scoped tag names, of the events an element fires, of its reactive properties
           (<code>.prop</code>, <code>attribute</code>, and <code>?attribute</code>), of <code>slot="…"</code> names,
           of <code>::part(…)</code> names in styles, and of <code>event.detail</code> keys in event handlers.</li>
-      <li><b>Quick documentation</b> on a tag (the class it resolves to and where it is registered), on a property
+      <li><b>Quick documentation</b> on a tag (the class it resolves to, where it is registered, and the element's
+          properties, events, slots, CSS parts and CSS custom properties), on a property
           binding (type, attribute, default value, description) and on an event (who fires it, its type and detail,
           whether it bubbles).</li>
       <li><b>Inspections</b>: elements missing from <code>scopedElements</code> (the quick fix adds the entry and the
           import), unused entries, <code>scopedElements</code> declarations that have no effect, bindings that don't
-          set the property, unknown slot names, events listened to but never fired, events listened to where they
-          can't arrive (no <code>bubbles</code>), and events fired but never listened to.</li>
+          set the property, bindings to properties the element doesn't have (with <i>did you mean</i> and a fix
+          adding the property), event handler methods that don't exist (the fix creates them, typed with the event),
+          unknown slot names, events listened to but never fired, events listened to where they can't arrive (no
+          <code>bubbles</code> or no <code>composed</code>), and events fired but never listened to.</li>
       <li><b>Lit Components tool window</b>: the components of the project, the elements they use and their
           events.</li>
     </ul>
     Understands field and getter declarations, spreads, inheritance (mixins included), templates rendered by
     functions outside the class, <code>customElements.define</code> and <code>@customElement</code>, event helper
-    calls, and <code>Event</code> subclasses, in JavaScript and TypeScript.
+    calls, and <code>Event</code> subclasses, in JavaScript and TypeScript. Elements of packages are read in their
+    compiled code and their <code>custom-elements.json</code> manifest.
     Settings: <i>Settings | Languages &amp; Frameworks | Lit Scoped Elements</i>.
     ]]></description>
 
@@ -164,6 +168,33 @@
                          enabledByDefault="false"
                          level="WEAK WARNING"
                          implementationClass="io.github.litscoped.UnheardEventInspection"/>
+        <localInspection language="JavaScript"
+                         applyToDialects="true"
+                         shortName="LitUnknownProperty"
+                         key="inspection.unknown.property.display.name"
+                         groupPath="JavaScript and TypeScript"
+                         groupKey="inspection.group.name"
+                         enabledByDefault="true"
+                         level="WARNING"
+                         implementationClass="io.github.litscoped.UnknownPropertyInspection"/>
+        <localInspection language="JavaScript"
+                         applyToDialects="true"
+                         shortName="LitMissingEventHandler"
+                         key="inspection.handler.display.name"
+                         groupPath="JavaScript and TypeScript"
+                         groupKey="inspection.group.name"
+                         enabledByDefault="true"
+                         level="WARNING"
+                         implementationClass="io.github.litscoped.MissingEventHandlerInspection"/>
+        <localInspection language="JavaScript"
+                         applyToDialects="true"
+                         shortName="LitNonComposedEvent"
+                         key="inspection.non.composed.display.name"
+                         groupPath="JavaScript and TypeScript"
+                         groupKey="inspection.group.name"
+                         enabledByDefault="true"
+                         level="WEAK WARNING"
+                         implementationClass="io.github.litscoped.NonComposedEventInspection"/>
     </extensions>
 
     <!-- Development only: present in builds made with -Pscreenshots (see build.gradle.kts). -->

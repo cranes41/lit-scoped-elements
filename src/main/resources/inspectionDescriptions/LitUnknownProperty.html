@@ -1,0 +1,20 @@
+<html>
+<body>
+Reports a binding in a Lit template to a property the element doesn't have, often a typo:
+<code>.userNmae=${…}</code> on an element whose class has <code>userName</code>.
+<!-- tooltip end -->
+<p>
+  A <code>.name=${…}</code> binding is reported when neither the element's class nor its super classes have a
+  property, field or accessor of that name, and it isn't a property of every element (<code>.hidden</code>,
+  <code>.textContent</code>, <code>.ariaLabel</code>…). An attribute (<code>name="…"</code>, <code>?name=${…}</code>)
+  is reported only when a property's attribute has a close name: global attributes and attributes an element reads
+  in other ways are common.
+</p>
+<p>
+  Only elements whose whole class hierarchy can be read are checked: a mixin other than
+  <code>ScopedElementsMixin</code>, or a library class without compiled code nor <code>custom-elements.json</code>
+  manifest, may add properties. Quick fixes use the closest name, or add the property to the class (an entry of
+  <code>static properties</code>, or an <code>@property()</code> field when the class uses decorators).
+</p>
+</body>
+</html>

@@ -103,7 +103,7 @@ object EventDetails {
     }
 
     /** The event of the `@event=${argument}` binding whose value is [argument], if it is one. */
-    private fun bindingOf(template: JSStringTemplateExpression, argument: JSExpression): String? {
+    fun bindingOf(template: JSStringTemplateExpression, argument: JSExpression): String? {
         val start = argument.textRange.startOffset - template.textRange.startOffset
         val text = template.text
         return LitEvents.findEventBindings(template).firstOrNull { binding ->
@@ -137,7 +137,8 @@ class NonBubblingEventInspection : LocalInspectionTool() {
                 if (summary.declaredWithoutDispatch || summary.dispatches.isEmpty()) continue
                 if (summary.dispatches.any { LitEvents.bubbles(it) != false }) continue
 
-                val fixes = summary.dispatches.singleOrNull()?.let { arrayOf<LocalQuickFix>(AddBubblesFix(SmartPointerManager.createPointer(it.call))) }
+                val fixes = summary.dispatches.singleOrNull()
+                    ?.let { arrayOf<LocalQuickFix>(AddEventOptionFix(SmartPointerManager.createPointer(it.call), "bubbles")) }
                     ?: emptyArray()
                 holder.registerProblem(
                     element,
@@ -151,17 +152,91 @@ class NonBubblingEventInspection : LocalInspectionTool() {
     }
 }
 
-/** Adds `bubbles: true` to the options of an event creation (`new CustomEvent(…)` or an `Event` subclass's `super(…)`). */
-class AddBubblesFix(private val callPointer: SmartPsiElementPointer<JSCallExpression>) : PsiUpdateModCommandQuickFix() {
+/**
+ * Reports an `@my-event` binding on a custom element that doesn't fire `my-event` itself and has no content in the
+ * template, when every visible dispatch bubbles but none is `composed: true`. The event can then only come from
+ * inside the element's shadow root, and a non-composed event stops there: it never reaches the element itself.
+ */
+class NonComposedEventInspection : LocalInspectionTool() {
 
-    override fun getFamilyName(): String = LitBundle.message("fix.bubbles.name")
+    override fun buildVisitor(holder: ProblemsHolder, isOnTheFly: Boolean): PsiElementVisitor = object : PsiElementVisitor() {
+        override fun visitElement(element: PsiElement) {
+            if (element !is JSStringTemplateExpression || !ScopedElements.isLitHtmlTemplate(element)) return
+            for (binding in LitEvents.findEventBindings(element)) {
+                val name = binding.eventName
+                if (NativeEvents.isNative(name) || !ScopedElements.isCustomElementName(binding.tagName)) continue
+                val classes = ScopedElements.resolveTagClasses(element, binding.tagName)
+                if (classes.isEmpty() || classes.any { name in LitEvents.eventsFiredBy(it) }) continue
+                // Children in the template (or rendered into it) may fire it: their events reach it without composed.
+                if (hasContent(element, binding)) continue
+                val summary = LitEvents.dispatchSummary(element.project, name)
+                if (summary.declaredWithoutDispatch || summary.dispatches.isEmpty()) continue
+                // Not bubbling at all is NonBubblingEventInspection's case.
+                if (summary.dispatches.any { LitEvents.bubbles(it) != true || LitEvents.composed(it) != false }) continue
+
+                val fixes = summary.dispatches.singleOrNull()
+                    ?.let { arrayOf<LocalQuickFix>(AddEventOptionFix(SmartPointerManager.createPointer(it.call), "composed")) }
+                    ?: emptyArray()
+                holder.registerProblem(
+                    element,
+                    LitBundle.message("inspection.non.composed.message", name, binding.tagName),
+                    ProblemHighlightType.WEAK_WARNING,
+                    binding.range,
+                    *fixes,
+                )
+            }
+        }
+    }
+
+    /** True when the element of [binding] has child elements or `${…}` content in the template (or isn't closed). */
+    private fun hasContent(template: JSStringTemplateExpression, binding: EventBinding): Boolean {
+        val literal = ScopedElements.literalText(template)
+        val openingEnd = openingTagEnd(literal, binding.tagStart) ?: return true
+        val tag = Regex("""<(/?)${Regex.escape(binding.tagName)}(?=[\s/>])""")
+        var depth = 1
+        var closing: Int? = null
+        for (match in tag.findAll(literal, openingEnd)) {
+            depth += if (match.groupValues[1].isEmpty()) 1 else -1
+            if (depth == 0) { closing = match.range.first; break }
+        }
+        val end = closing ?: return true
+        if (literal.substring(openingEnd, end).contains('<')) return true
+        val start = template.textRange.startOffset
+        return template.arguments.any { (it.textRange.startOffset - start) in openingEnd until end }
+    }
+
+    /** The offset after the `>` ending the opening tag at [tagStart], quoted values skipped. */
+    private fun openingTagEnd(literal: String, tagStart: Int): Int? {
+        var quote: Char? = null
+        for (i in tagStart until literal.length) {
+            val c = literal[i]
+            when {
+                quote != null -> if (c == quote) quote = null
+                c == '"' || c == '\'' -> quote = c
+                c == '>' -> return i + 1
+            }
+        }
+        return null
+    }
+}
+
+/**
+ * Adds `[option]: true` (`bubbles`, `composed`) to the options of an event creation (`new CustomEvent(…)` or an
+ * `Event` subclass's `super(…)`).
+ */
+class AddEventOptionFix(
+    private val callPointer: SmartPsiElementPointer<JSCallExpression>,
+    private val option: String,
+) : PsiUpdateModCommandQuickFix() {
+
+    override fun getFamilyName(): String = LitBundle.message("fix.event.option.name", option)
 
     override fun applyFix(project: Project, element: PsiElement, updater: ModPsiUpdater) {
         val call = callPointer.element?.let(updater::getWritable) ?: return
         val options = call.arguments.getOrNull(1)
         if (options is JSObjectLiteralExpression) {
-            options.findProperty("bubbles")?.let { it.value?.replace(JSPsiElementFactory.createJSExpression("true", it)); return }
-            val property = JSChangeUtil.createObjectLiteralPropertyFromText("bubbles: true", options)
+            options.findProperty(option)?.let { it.value?.replace(JSPsiElementFactory.createJSExpression("true", it)); return }
+            val property = JSChangeUtil.createObjectLiteralPropertyFromText("$option: true", options)
             val last = options.propertiesIncludingSpreads.lastOrNull()
             if (last != null) options.addAfter(property, last) else options.addAfter(property, options.firstChild)
             return
@@ -171,7 +246,7 @@ class AddBubblesFix(private val callPointer: SmartPsiElementPointer<JSCallExpres
         val callee = call.methodExpression?.text ?: return
         val typeArguments = PsiTreeUtil.getChildOfType(call, TypeScriptTypeArgumentList::class.java)?.text.orEmpty()
         val prefix = if (call is JSNewExpression) "new " else ""
-        call.replace(JSPsiElementFactory.createJSExpression("$prefix$callee$typeArguments(${first.text}, { bubbles: true })", call))
+        call.replace(JSPsiElementFactory.createJSExpression("$prefix$callee$typeArguments(${first.text}, { $option: true })", call))
     }
 }
 

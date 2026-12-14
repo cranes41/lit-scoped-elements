@@ -121,6 +121,21 @@ class SampleProjectTest : BasePlatformTestCase() {
         }
     }
 
+    /** The sample's bindings and handlers are all correct: the template checks must find nothing in it. */
+    fun testTemplateChecksFindNothingInTheSample() {
+        myFixture.enableInspections(UnknownPropertyInspection(), MissingEventHandlerInspection(), NonComposedEventInspection())
+        val tools = setOf("LitUnknownProperty", "LitMissingEventHandler", "LitNonComposedEvent")
+        val sources = File(sampleProject, "src")
+        val files = sources.walk().filter { it.isFile && (it.extension == "js" || it.extension == "ts") }
+            .map { "src/" + it.relativeTo(sources).invariantSeparatorsPath }.sorted().toList()
+        assertTrue(files.size >= 10)
+        for (path in files) {
+            myFixture.configureFromTempProjectFile(path)
+            val found = myFixture.doHighlighting(HighlightSeverity.INFORMATION).filter { it.inspectionToolId in tools }.map { it.description }
+            assertEmpty(path, found)
+        }
+    }
+
     private fun completionsAt(offset: Int): List<String> {
         myFixture.editor.caretModel.moveToOffset(offset)
         return myFixture.completeBasic()?.map { it.lookupString }.orEmpty()

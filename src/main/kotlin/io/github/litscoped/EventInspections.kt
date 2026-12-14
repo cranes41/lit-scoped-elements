@@ -8,8 +8,13 @@ import com.intellij.codeInspection.options.OptPane.pane
 import com.intellij.codeInspection.options.OptPane.stringList
 import com.intellij.lang.javascript.psi.JSLiteralExpression
 import com.intellij.lang.javascript.psi.ecma6.JSStringTemplateExpression
+import com.intellij.lang.javascript.DialectDetector
+import com.intellij.lang.javascript.psi.JSReferenceExpression
+import com.intellij.lang.javascript.psi.JSThisExpression
+import com.intellij.lang.javascript.psi.ecmal4.JSClass
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiElementVisitor
+import com.intellij.psi.util.PsiTreeUtil
 
 /** Event names of the DOM platform: listening to them never needs a dispatch in the project. */
 internal object NativeEvents {
@@ -31,6 +36,57 @@ internal object NativeEvents {
     """.trim().split(Regex("""\s+""")).toSet()
 
     fun isNative(name: String) = name in NAMES
+
+    /** The DOM interface of the native event [name] (`MouseEvent` for `click`), `Event` when it has no specific one. */
+    fun typeOf(name: String): String = when {
+        name in setOf("click", "dblclick", "auxclick", "contextmenu") || name.startsWith("mouse") -> "MouseEvent"
+        name.startsWith("pointer") || name.endsWith("pointercapture") -> "PointerEvent"
+        name.startsWith("key") -> "KeyboardEvent"
+        name in setOf("focus", "blur", "focusin", "focusout") -> "FocusEvent"
+        name in setOf("input", "beforeinput") -> "InputEvent"
+        name.startsWith("drag") || name == "drop" -> "DragEvent"
+        name.startsWith("touch") -> "TouchEvent"
+        name.startsWith("composition") -> "CompositionEvent"
+        name.startsWith("animation") -> "AnimationEvent"
+        name.startsWith("transition") -> "TransitionEvent"
+        name == "wheel" -> "WheelEvent"
+        name == "submit" -> "SubmitEvent"
+        name in setOf("copy", "cut", "paste") -> "ClipboardEvent"
+        name == "toggle" || name == "beforetoggle" -> "ToggleEvent"
+        else -> "Event"
+    }
+}
+
+/**
+ * Reports `@my-event=${this.onSelect}` when the class rendering the template has no member `onSelect` (in its
+ * super classes neither), when all of them can be read (see [ElementMembers]). The quick fix creates the method,
+ * with the type of the event. TypeScript reports the missing member itself: there, only the quick fix is offered.
+ */
+class MissingEventHandlerInspection : LocalInspectionTool() {
+
+    override fun buildVisitor(holder: ProblemsHolder, isOnTheFly: Boolean): PsiElementVisitor = object : PsiElementVisitor() {
+        override fun visitElement(element: PsiElement) {
+            if (element !is JSStringTemplateExpression || !ScopedElements.isLitHtmlTemplate(element)) return
+            val cls = PsiTreeUtil.getParentOfType(element, JSClass::class.java) ?: return
+            var members: Set<String>? = null
+            for (argument in element.arguments) {
+                val reference = argument as? JSReferenceExpression ?: continue
+                if (reference.qualifier !is JSThisExpression) continue
+                val name = reference.referenceName ?: continue
+                val eventName = EventDetails.bindingOf(element, argument) ?: continue
+                if (members == null) members = ElementMembers.of(cls) ?: return
+                if (name in members) continue
+                val typeScript = DialectDetector.isTypeScript(element)
+                if (typeScript && !isOnTheFly) continue
+                holder.registerProblem(
+                    reference.referenceNameElement ?: reference,
+                    LitBundle.message("inspection.handler.missing.message", name, cls.name ?: "?", eventName),
+                    if (typeScript) ProblemHighlightType.INFORMATION else ProblemHighlightType.GENERIC_ERROR_OR_WARNING,
+                    CreateEventHandlerFix(name, eventName),
+                )
+            }
+        }
+    }
 }
 
 /**

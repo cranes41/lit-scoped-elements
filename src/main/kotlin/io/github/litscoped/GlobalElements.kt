@@ -13,6 +13,9 @@ import com.intellij.psi.util.PsiTreeUtil
 data class GlobalDefinition(val tagName: String, val elementClass: JSClass?, val site: PsiElement) {
     /** Where to navigate: the class when resolved, the definition otherwise. */
     val target: PsiElement get() = elementClass ?: site
+
+    /** True for a definition read from a package's custom-elements.json manifest ([site] is the manifest file). */
+    val fromManifest: Boolean get() = site is com.intellij.psi.PsiFile
 }
 
 /**
@@ -37,6 +40,15 @@ object GlobalElements {
             for (call in PsiTreeUtil.findChildrenOfType(file, JSCallExpression::class.java)) {
                 definitionOf(call)?.takeIf { it.tagName == tagName }?.let(result::add)
             }
+        }
+        // Packages that define the tag, as their custom-elements.json manifest says.
+        for (manifest in CustomElementsManifests.all(project)) {
+            val className = manifest.definitions[tagName] ?: continue
+            val element = manifest.elements.firstOrNull { it.className == className }
+            val cls = element?.let { CustomElementsManifests.classOf(project, manifest, it) }
+            if (cls != null && result.any { it.elementClass == cls }) continue
+            val (file, _) = CustomElementsManifests.locate(project, manifest, tagName) ?: continue
+            result += GlobalDefinition(tagName, cls, file)
         }
         return result
     }

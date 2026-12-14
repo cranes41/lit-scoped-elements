@@ -52,9 +52,11 @@ class ScopedTagDocumentationTarget(
         if (scoped.isNotEmpty()) return scoped.distinct()
         return GlobalElements.findDefinitions(template.project, tagName).map { definition ->
             val cls = definition.elementClass
-            val how = if (definition.site.text.startsWith("customElements") || definition.site.text.contains(".define(")) {
-                "customElements.define"
-            } else "@customElement"
+            val how = when {
+                definition.fromManifest -> "custom-elements.json"
+                definition.site.text.startsWith("customElements") || definition.site.text.contains(".define(") -> "customElements.define"
+                else -> "@customElement"
+            }
             Registration(cls?.name ?: "?", cls?.containingFile?.name ?: definition.site.containingFile.name, LitBundle.message("doc.registration.global", how))
         }.distinct()
     }
@@ -91,9 +93,78 @@ class ScopedTagDocumentationTarget(
                 append(DocumentationMarkup.SECTION_END)
             }
             append(DocumentationMarkup.SECTIONS_END)
+            for (cls in ScopedElements.resolveTagClasses(template, tagName).distinct().take(MAX_CLASSES)) appendApi(ComponentApi.of(cls))
         }
         return DocumentationResult.documentation(html)
     }
 
+    /** The public API of an element class: what can be set, listened to, slotted and styled. */
+    private fun StringBuilder.appendApi(api: ComponentApi) {
+        api.description?.let { append(DocumentationMarkup.CONTENT_START).append(esc(it)).append(DocumentationMarkup.CONTENT_END) }
+        val sections = listOf(
+            LitBundle.message("doc.section.properties") to api.properties.map { property ->
+                val attribute = property.attribute?.takeIf { it != property.name }?.let { " <i>(${esc(it)})</i>" }.orEmpty()
+                "<code>${esc(property.name)}</code>" + (property.type?.let { ": " + esc(it) } ?: "") + attribute
+            },
+            LitBundle.message("doc.section.events") to api.events.map { "<code>@${esc(it)}</code>" },
+            LitBundle.message("doc.section.slots") to api.slots.map { if (it.isEmpty()) LitBundle.message("doc.slot.default") else "<code>${esc(it)}</code>" },
+            LitBundle.message("doc.section.parts") to api.parts.map { "<code>${esc(it)}</code>" },
+            LitBundle.message("doc.section.css.properties") to api.cssProperties.map { "<code>${esc(it)}</code>" },
+        ).filter { it.second.isNotEmpty() }
+        if (sections.isEmpty()) return
+        append(DocumentationMarkup.SECTIONS_START)
+        for ((header, values) in sections) {
+            val shown = values.take(MAX_ITEMS).joinToString(if (header == LitBundle.message("doc.section.properties")) "<br>" else ", ")
+            val more = if (values.size > MAX_ITEMS) " " + LitBundle.message("doc.more", values.size - MAX_ITEMS) else ""
+            append(DocumentationMarkup.SECTION_HEADER_START).append(header).append(DocumentationMarkup.SECTION_SEPARATOR)
+            append(shown).append(more).append(DocumentationMarkup.SECTION_END)
+        }
+        append(DocumentationMarkup.SECTIONS_END)
+    }
+
+    private companion object {
+        const val MAX_CLASSES = 2
+        const val MAX_ITEMS = 15
+    }
+
     private fun esc(text: String) = StringUtil.escapeXmlEntities(text)
+}
+
+/**
+ * The public API of an element class, from its code (and its super classes') and the `custom-elements.json` manifest
+ * of its package: description, reactive properties, events, slots (`""` for the default one), CSS parts and CSS
+ * custom properties (manifest, or JSDoc `@cssprop` / `@cssproperty`).
+ */
+data class ComponentApi(
+    val description: String?,
+    val properties: List<LitProperty>,
+    val events: List<String>,
+    val slots: List<String>,
+    val parts: List<String>,
+    val cssProperties: List<String>,
+) {
+    companion object {
+        private val DOC_CSS_PROPERTY = Regex("""@css(?:prop|property)\s+(?:\{[^}\n]*}\s*)?\[?(--[\w-]+)""")
+
+        fun of(cls: JSClass): ComponentApi {
+            val implementation = LibrarySources.implementationOf(cls)
+            val manifest = CustomElementsManifests.elementFor(implementation) ?: CustomElementsManifests.elementFor(cls)
+            val comments = LitEvents.classHierarchy(cls).flatMap(LitEvents::docComments)
+            val description = manifest?.description
+                ?: LitEvents.docComments(implementation).firstNotNullOfOrNull { LitProperties.docText(it.text).takeIf(String::isNotBlank) }
+            val shape = ElementShapes.of(cls)
+            val slots = (if (shape.hasDefaultSlot) listOf("") else emptyList()) + shape.slots
+            val cssProperties = LinkedHashSet<String>()
+            manifest?.cssProperties?.mapTo(cssProperties) { it.name }
+            comments.flatMapTo(cssProperties) { comment -> DOC_CSS_PROPERTY.findAll(comment.text).map { it.groupValues[1] } }
+            return ComponentApi(
+                description = description,
+                properties = LitProperties.propertiesOf(cls),
+                events = LitEvents.eventsFiredBy(cls).toList(),
+                slots = slots,
+                parts = shape.parts.toList(),
+                cssProperties = cssProperties.toList(),
+            )
+        }
+    }
 }
